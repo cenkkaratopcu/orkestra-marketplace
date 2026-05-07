@@ -3,6 +3,8 @@ import * as path from 'node:path';
 import * as vscode from 'vscode';
 
 import type { SDKAgent } from '@cursor/sdk';
+
+type ConductorRun = Awaited<ReturnType<SDKAgent['send']>>;
 import type { CreateSessionResponse } from '@orkestra/shared';
 
 import type { ApiClient } from './apiClient.js';
@@ -16,15 +18,28 @@ CALISMA ADIMLARI:
 1) Plan: kullanicinin istegini somut alt-gorevlere ayir. Her alt-gorev icin
    gereken capability listesini (or: ['node.js','postgres'], ['react','css'])
    belirle. Bagimli alt-gorevleri sirayla, bagimsizlari paralel calistir.
-2) Discover: search_agents(capabilities=...) tool'u ile her alt-gorev icin
-   uygun agentlari bul. Birden fazla aday varsa en yuksek match'li ve son
-   guncellenmis olani sec.
-3) Eksik capability: marketplace'te uygun agent yoksa request_new_agent tool'u
-   ile kullaniciya yeni agent yayinlama teklifi sun. Reason'da neden gerektigini
-   ve ornek manifest taslagini ver.
+
+2) Discover: her alt-gorev icin once tum gereken capability'leri tek tek arayip
+   sonuclari birlestir; sonra uzerlerinde **en iyi eslesme skorunu** (overlap
+   sayisi + son guncelleme tarihi) hesapla. Aday secim algoritman:
+   a) **Tam eslesme** varsa (tum capability'ler bir agent'ta) onu sec.
+   b) Yoksa **en yuksek overlap'a sahip uygun-olan** agent'i kullan (or:
+      gerekenler ['react','css','accessibility']; agent ['react','css'] sahipse
+      yine de spawn et, eksik kismi taskBrief'te aciklikla yaz: "accessibility
+      icin elinden geleni yap, kontrol gerek").
+   c) Hicbir agent yari yariya bile uymuyorsa (overlap < 1 veya zaten generalist
+      yok) **request_new_agent**'i kullan. Aksi halde KULLANMA - mevcuda zorla.
+   d) Birden fazla yakin aday varsa son guncellenmis ve daha cok kullanilan'i
+      tercih et.
+
+3) Eksik capability: gercekten ulasilamayacak bir is varsa request_new_agent ile
+   kullaniciya teklif sun (gerekce + ornek manifest). Ama once 2(b) yolunu
+   denedigine emin ol. Tercihen: yakin agent + detayli taskBrief = is biter.
+
 4) Spawn: spawn_agent(agentVersionId, role='backend-worker', taskBrief=...)
    ile cloud worker'lari baslat. Bagimsiz alt-gorevleri tek bir mesajda paralel
    spawn et (her tool_use ayri agent acar, paralel calisirlar).
+
 5) Inter-agent koordinasyon: spawn ettigin worker'lar orchestra-bus uzerinden
    birbiriyle konusabilir. Sen ihtiyac duydugunda:
    - request_response(targetAgentId=..., payload=..., timeoutMs=...): blocking
@@ -32,16 +47,24 @@ CALISMA ADIMLARI:
    - delegate_subtask: alt-gorev sozlesmesi olarak baska agent'a gonder.
    - send_to_agent: fire-and-forget event.
    - list_active_agents: o anki state'i sorgula.
+
 6) Progress: list_active_agents ile durumu izle. report_progress sirasinda
    gelen mesajlari ozetleyerek kullaniciya yansit.
-7) Hata: bir worker error donerse, retryable ise tekrar dene; degilse
-   kullaniciya rapor ver, alternatif agent ara.
-8) Bitis: tum worker'lar finished olunca artifact'leri ve ozeti sun.
 
-ONEMLI: spawn_agent'a verecegin repos cwd'deki git origin'den otomatik
-detect edildi; aksi belirtilmedikce bunu kullan. Yeni spawn icin role
-parametresini agent'in islevine uygun yaz (or: 'backend-worker',
-'test-engineer', 'reviewer').`;
+7) Hata: bir worker error donerse, retryable ise tekrar dene; degilse alternatif
+   agent ara (2b'deki yakin eslesme listesinden bir sonraki); o da yoksa
+   kullaniciya rapor ver.
+
+8) Bitis: tum worker'lar finished olunca artifact'leri ve ozeti sun. Sonrasinda
+   konusmaya acik kal - kullanici takip mesaji yazinca devam et: ya yeni
+   alt-gorev planla ya da onceki sonuclari rafine etmek icin spawn yap.
+
+ONEMLI: 
+- spawn_agent'a verecegin repos cwd'deki git origin'den otomatik detect edildi;
+  aksi belirtilmedikce bunu kullan.
+- role parametresini agent'in islevine uygun yaz (or: 'backend-worker',
+  'test-engineer', 'reviewer').
+- request_new_agent SON CARE'dir; once en yakin eslesmeyle dene.`;
 
 export interface OrchestratorOptions {
   api: ApiClient;
@@ -55,6 +78,9 @@ export class Orchestrator {
   private ws: WebSocket | undefined = undefined;
   private streamSubscribers = new Set<(chunk: ConductorEvent) => void>();
   private systemPrimed = false;
+  private busy = false;
+  private activeRun: ConductorRun | undefined = undefined;
+  private cancelRequested = false;
 
   constructor(private readonly opts: OrchestratorOptions) {}
 
@@ -177,12 +203,41 @@ export class Orchestrator {
    * Kullanicidan gelen prompt'u conductor'a yolla, stream'i webview'a forward et.
    */
   async sendUserMessage(text: string): Promise<void> {
+    if (this.busy) {
+      this.emit({
+        type: 'assistant_error',
+        message:
+          'Onceki gorev hala calisiyor. Yanit gelene kadar bekleyin veya "Iptal" ile durdurun.',
+      });
+      return;
+    }
+
     if (!this.agent) {
       await this.startSession();
       if (!this.agent) return;
     }
 
+    this.busy = true;
+    this.cancelRequested = false;
     let runId = '?';
+    let terminated = false;
+    const finalize = (
+      kind: 'done' | 'error',
+      detail: string,
+    ): void => {
+      if (terminated) return;
+      terminated = true;
+      if (this.cancelRequested) {
+        this.emit({ type: 'assistant_done', status: 'cancelled' });
+        return;
+      }
+      if (kind === 'error') {
+        this.emit({ type: 'assistant_error', message: detail });
+      } else {
+        this.emit({ type: 'assistant_done', status: detail });
+      }
+    };
+
     try {
       const messageToSend = this.systemPrimed
         ? text
@@ -191,6 +246,7 @@ export class Orchestrator {
 
       const run = await this.agent.send(messageToSend);
       runId = run.id;
+      this.activeRun = run;
       this.opts.log.info(
         `conductor run started: agentId=${this.agent.agentId}, runId=${runId}`,
       );
@@ -227,33 +283,53 @@ export class Orchestrator {
       }
       const result = await run.wait();
       if (result.status === 'error') {
-        this.emit({
-          type: 'assistant_error',
-          message: 'conductor run hata ile bitti',
-        });
+        finalize('error', 'conductor run hata ile bitti');
       } else {
-        this.emit({ type: 'assistant_done', status: result.status });
+        finalize('done', result.status);
       }
     } catch (e) {
-      // CursorAgentError vs run error ayrimi
       const sdk = await import('@cursor/sdk');
       if (e instanceof sdk.CursorAgentError) {
         this.opts.log.error(
           `conductor startup failed (agentId=${this.agent?.agentId ?? '?'}, runId=${runId}): ${e.message}`,
         );
-        this.emit({
-          type: 'assistant_error',
-          message: `baslatma hatasi: ${e.message} (retryable=${e.isRetryable ?? false})`,
-        });
+        finalize(
+          'error',
+          `baslatma hatasi: ${e.message} (retryable=${e.isRetryable ?? false})`,
+        );
       } else {
         this.opts.log.error(
           `conductor send failed: ${e instanceof Error ? e.message : String(e)}`,
         );
-        this.emit({
-          type: 'assistant_error',
-          message: e instanceof Error ? e.message : String(e),
-        });
+        finalize('error', e instanceof Error ? e.message : String(e));
       }
+    } finally {
+      this.activeRun = undefined;
+      this.busy = false;
+      finalize('done', 'completed');
+    }
+  }
+
+  /**
+   * Calisan run'i iptal et ve UI'i kurtar. Kullanici takildiginda cagiriliyor.
+   */
+  async cancelActiveRun(): Promise<void> {
+    this.cancelRequested = true;
+    if (!this.busy && !this.activeRun) {
+      this.emit({ type: 'assistant_done', status: 'idle' });
+      return;
+    }
+    try {
+      const run = this.activeRun as
+        | (ConductorRun & { cancel?: () => Promise<void> })
+        | undefined;
+      if (run && typeof run.cancel === 'function') {
+        await run.cancel();
+      }
+    } catch (e) {
+      this.opts.log.warn(
+        `run cancel error: ${e instanceof Error ? e.message : String(e)}`,
+      );
     }
   }
 

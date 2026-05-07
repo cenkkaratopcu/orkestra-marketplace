@@ -96,7 +96,13 @@ textarea { resize: vertical; min-height: 80px; font-family: var(--vscode-editor-
   gap: 6px;
   align-items: flex-end;
 }
-.composer textarea { flex: 1; }
+.composer textarea { flex: 1; min-height: 36px; resize: vertical; }
+.composer button.cancel {
+  background: var(--vscode-errorForeground, #f48771);
+  color: white;
+  border: none;
+}
+.composer button.cancel:hover { opacity: 0.85; }
 
 .list {
   display: flex;

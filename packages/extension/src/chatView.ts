@@ -35,6 +35,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
         case 'send':
           await this.orchestrator.sendUserMessage(msg.text);
           break;
+        case 'cancel':
+          await this.orchestrator.cancelActiveRun();
+          break;
         case 'startSession':
           await this.orchestrator.startSession();
           break;
@@ -83,6 +86,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
 
 export type ChatInbound =
   | { type: 'send'; text: string }
+  | { type: 'cancel' }
   | { type: 'startSession' }
   | { type: 'login' }
   | { type: 'searchAgents'; query: string }

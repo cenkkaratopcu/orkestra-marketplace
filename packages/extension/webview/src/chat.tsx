@@ -169,6 +169,11 @@ const App: React.FC = () => {
     setInput('');
   };
 
+  const cancel = () => {
+    vscode.postMessage({ type: 'cancel' });
+    setSending(false);
+  };
+
   return (
     <div className="layout">
       <div className="toolbar">
@@ -200,18 +205,24 @@ const App: React.FC = () => {
       <div className="composer">
         <textarea
           value={input}
-          placeholder="Gorevinizi yazin..."
+          placeholder={sending ? 'Conductor calisiyor... yeni gorev icin bekleyin veya Iptal' : 'Gorevinizi yazin... (Enter = gonder, Shift+Enter = yeni satir)'}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+            if (e.key === 'Enter' && !e.shiftKey && !e.altKey) {
               e.preventDefault();
               send();
             }
           }}
         />
-        <button onClick={send} disabled={sending || !input.trim()}>
-          {sending ? '...' : 'Gonder'}
-        </button>
+        {sending ? (
+          <button className="cancel" onClick={cancel} title="Calisan run'i iptal et">
+            Iptal
+          </button>
+        ) : (
+          <button onClick={send} disabled={!input.trim()}>
+            Gonder
+          </button>
+        )}
       </div>
       {agentRequest && (
         <div className="modal" onClick={() => setAgentRequest(undefined)}>

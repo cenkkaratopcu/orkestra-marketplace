@@ -19,6 +19,7 @@ import { agentRoutes } from './routes/agents.js';
 import { authRoutes } from './routes/auth.js';
 import { authCliRoutes } from './routes/authCli.js';
 import { busMcpRoutes } from './routes/busMcp.js';
+import { demoNoteRoutes } from './routes/demoNotes.js';
 import { sessionRoutes } from './routes/sessions.js';
 import { registerWsRoutes } from './ws.js';
 
@@ -110,6 +111,7 @@ async function main(): Promise<void> {
   await app.register(agentRoutes);
   await app.register(sessionRoutes);
   await app.register(adminRoutes);
+  await app.register(demoNoteRoutes);
   await app.register(busMcpRoutes);
   registerWsRoutes(app);
 

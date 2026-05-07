@@ -211,3 +211,13 @@ model AuditLog {
   @@index([action, createdAt])
   @@map("audit_logs")
 }
+
+/// Ornek REST API + admin UI demo kayitlari (kalici ornek).
+model DemoNote {
+  id        String   @id @default(uuid()) @db.Uuid
+  title     String   @db.VarChar(200)
+  body      String   @default("") @db.Text
+  createdAt DateTime @default(now())
+
+  @@map("demo_notes")
+}

@@ -115,6 +115,27 @@ export const CreateSessionResponseSchema = z.object({
 });
 export type CreateSessionResponse = z.infer<typeof CreateSessionResponseSchema>;
 
+// ----- Demo notes (ornek REST CRUD) -----
+
+export const DemoNoteSchema = z.object({
+  id: z.string().uuid(),
+  title: z.string(),
+  body: z.string(),
+  createdAt: z.string().datetime(),
+});
+export type DemoNote = z.infer<typeof DemoNoteSchema>;
+
+export const DemoNotesListResponseSchema = z.object({
+  items: z.array(DemoNoteSchema),
+});
+export type DemoNotesListResponse = z.infer<typeof DemoNotesListResponseSchema>;
+
+export const CreateDemoNoteRequestSchema = z.object({
+  title: z.string().min(1).max(200),
+  body: z.string().max(8000).optional().default(''),
+});
+export type CreateDemoNoteRequest = z.infer<typeof CreateDemoNoteRequestSchema>;
+
 export const SpawnAgentRequestSchema = z.object({
   agentVersionId: z.string().uuid(),
   role: z.string().min(1).max(60),
