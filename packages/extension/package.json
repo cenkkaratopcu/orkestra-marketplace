@@ -1,0 +1,121 @@
+{
+  "name": "orkestra-marketplace-vscode",
+  "version": "0.1.0",
+  "private": true,
+  "displayName": "Orkestra Marketplace",
+  "description": "Cursor entegre orkestra agent marketplace",
+  "publisher": "orkestra",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "main": "./dist/extension.js",
+  "categories": ["AI", "Other"],
+  "activationEvents": ["onStartupFinished"],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "orkestra",
+          "title": "Orkestra",
+          "icon": "$(symbol-event)"
+        }
+      ]
+    },
+    "views": {
+      "orkestra": [
+        {
+          "type": "webview",
+          "id": "orkestra.chat",
+          "name": "Orkestra Chat"
+        },
+        {
+          "type": "webview",
+          "id": "orkestra.marketplace",
+          "name": "Marketplace"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "orkestra.openDashboard",
+        "title": "Orkestra: Sefi Calistir (Dashboard)",
+        "category": "Orkestra"
+      },
+      {
+        "command": "orkestra.start",
+        "title": "Orkestra: Yeni Oturum Baslat",
+        "category": "Orkestra"
+      },
+      {
+        "command": "orkestra.login",
+        "title": "Orkestra: Cursor ile Giris Yap",
+        "category": "Orkestra"
+      },
+      {
+        "command": "orkestra.loginManual",
+        "title": "Orkestra: Giris (Manuel API Key Yapistir)",
+        "category": "Orkestra"
+      },
+      {
+        "command": "orkestra.logout",
+        "title": "Orkestra: Cikis Yap",
+        "category": "Orkestra"
+      },
+      {
+        "command": "orkestra.publishAgent",
+        "title": "Orkestra: Yeni Agent Yayinla",
+        "category": "Orkestra"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "orkestra.openDashboard",
+        "key": "ctrl+alt+o",
+        "mac": "cmd+alt+o"
+      }
+    ],
+    "configuration": {
+      "title": "Orkestra",
+      "properties": {
+        "orkestra.backendUrl": {
+          "type": "string",
+          "default": "http://localhost:4000",
+          "description": "Backend service URL"
+        },
+        "orkestra.cursorApiKey": {
+          "type": "string",
+          "default": "",
+          "description": "Cursor API key (used to spawn local conductor agent). Bos birakirsaniz CURSOR_API_KEY env okunur."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "pnpm run typecheck && pnpm run bundle && pnpm run build:webview",
+    "bundle": "node scripts/build.mjs",
+    "build:webview": "vite build --config webview/vite.config.ts",
+    "dev": "node scripts/build.mjs --watch",
+    "dev:webview": "vite --config webview/vite.config.ts",
+    "package": "pnpm exec vsce package --no-dependencies --allow-missing-repository",
+    "clean": "rm -rf dist webview/dist",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint src --ext .ts,.tsx",
+    "test": "echo \"no tests\""
+  },
+  "dependencies": {
+    "@cursor/sdk": "^1.0.12",
+    "@modelcontextprotocol/sdk": "^1.18.0",
+    "@orkestra/shared": "workspace:*"
+  },
+  "devDependencies": {
+    "@vscode/vsce": "^3.6.0",
+    "esbuild": "^0.24.0",
+    "@types/react": "^18.3.5",
+    "@types/react-dom": "^18.3.0",
+    "@types/vscode": "^1.85.0",
+    "@vitejs/plugin-react": "^4.3.1",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "vite": "^5.4.6"
+  }
+}

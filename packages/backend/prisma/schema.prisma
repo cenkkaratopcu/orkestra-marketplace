@@ -1,0 +1,213 @@
+// Orkestra Marketplace - Postgres schema
+// Inter-agent mesajlasma + LISTEN/NOTIFY icin Postgres seciliydi.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  user
+  publisher
+  admin
+}
+
+enum AgentStatus {
+  draft
+  pending
+  approved
+  rejected
+  archived
+}
+
+enum SessionStatus {
+  active
+  finished
+  cancelled
+  error
+}
+
+enum SessionAgentStatus {
+  starting
+  running
+  waiting
+  finished
+  error
+  cancelled
+}
+
+enum BusMessageKind {
+  request
+  response
+  event
+  progress
+  error
+  broadcast
+}
+
+model User {
+  id                  String    @id @default(uuid()) @db.Uuid
+  email               String    @unique
+  role                UserRole  @default(user)
+  /// Encrypted Cursor API key (AES-256-GCM, see crypto.ts).
+  cursorApiKeyEnc     String?
+  approvedPublisher   Boolean   @default(false)
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  agentsOwned         Agent[]
+  approvalsGiven      Approval[]
+  sessions            Session[]
+  auditLogs           AuditLog[]
+
+  @@map("users")
+}
+
+model Agent {
+  id              String        @id @default(uuid()) @db.Uuid
+  slug            String        @unique
+  name            String
+  description     String        @db.Text
+  ownerId         String        @db.Uuid
+  status          AgentStatus   @default(pending)
+  /// Cached for fast filtering / search; mirrors latest approved version's manifest.
+  capabilities    String[]      @default([])
+  tags            String[]      @default([])
+  latestVersionId String?       @db.Uuid
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  owner           User          @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  versions        AgentVersion[] @relation("AgentVersions")
+  latestVersion   AgentVersion? @relation("LatestVersion", fields: [latestVersionId], references: [id])
+
+  @@index([status])
+  @@index([capabilities])
+  @@map("agents")
+}
+
+model AgentVersion {
+  id                String     @id @default(uuid()) @db.Uuid
+  agentId           String     @db.Uuid
+  version           String
+  manifestYaml      String     @db.Text
+  systemPrompt      String     @db.Text
+  mcpToolsJson      Json
+  rulesMd           String?    @db.Text
+  skillsJson        Json       @default("[]")
+  examplesJson      Json       @default("[]")
+  ioSchemaJson      Json?
+  approved          Boolean    @default(false)
+  createdAt         DateTime   @default(now())
+
+  agent             Agent      @relation("AgentVersions", fields: [agentId], references: [id], onDelete: Cascade)
+  latestOf          Agent[]    @relation("LatestVersion")
+  approvals         Approval[]
+  sessionAgents     SessionAgent[]
+
+  @@unique([agentId, version])
+  @@map("agent_versions")
+}
+
+model Approval {
+  id              String         @id @default(uuid()) @db.Uuid
+  agentVersionId  String         @db.Uuid
+  reviewerId      String         @db.Uuid
+  decision        String
+  comment         String?        @db.Text
+  decidedAt       DateTime       @default(now())
+
+  agentVersion    AgentVersion   @relation(fields: [agentVersionId], references: [id], onDelete: Cascade)
+  reviewer        User           @relation(fields: [reviewerId], references: [id], onDelete: Cascade)
+
+  @@map("approvals")
+}
+
+model Session {
+  id                  String         @id @default(uuid()) @db.Uuid
+  userId              String         @db.Uuid
+  /// Conductor agent ID returned by Cursor SDK (Agent.create local).
+  conductorAgentId    String?
+  conductorRunId      String?
+  status              SessionStatus  @default(active)
+  reposJson           Json?
+  startedAt           DateTime       @default(now())
+  finishedAt          DateTime?
+  metaJson            Json?
+
+  user                User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  agents              SessionAgent[]
+  messages            BusMessage[]
+
+  @@index([userId, status])
+  @@map("sessions")
+}
+
+model SessionAgent {
+  id                String              @id @default(uuid()) @db.Uuid
+  sessionId         String              @db.Uuid
+  agentVersionId    String              @db.Uuid
+  /// Cursor cloud agent ID (bc-... prefix typically).
+  cursorAgentId     String?
+  cursorRunId       String?
+  role              String
+  status            SessionAgentStatus  @default(starting)
+  /// JWT for orchestra-bus MCP. Per-agent, scoped to (session, agent).
+  busToken          String              @unique
+  /// Last reported progress payload.
+  lastProgressJson  Json?
+  taskBrief         String?             @db.Text
+  startedAt         DateTime            @default(now())
+  finishedAt        DateTime?
+
+  session           Session             @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  agentVersion      AgentVersion        @relation(fields: [agentVersionId], references: [id], onDelete: Restrict)
+  outboundMessages  BusMessage[]        @relation("MessageFrom")
+  inboundMessages   BusMessage[]        @relation("MessageTo")
+
+  @@index([sessionId, status])
+  @@map("session_agents")
+}
+
+model BusMessage {
+  id                  String         @id @default(uuid()) @db.Uuid
+  sessionId           String         @db.Uuid
+  /// session_agent.id of sender, or special string 'conductor'.
+  fromSessionAgentId  String?        @db.Uuid
+  fromLabel           String         @default("agent")
+  /// session_agent.id of recipient. NULL means broadcast (to = '*').
+  toSessionAgentId    String?        @db.Uuid
+  toLabel             String?
+  kind                BusMessageKind
+  correlationId       String?
+  bodyJson            Json
+  /// 'consumed' = once a wait_for_message picks it up; broadcasts may be consumed multiple times via a separate read tracking table (future).
+  consumedAt          DateTime?
+  createdAt           DateTime       @default(now())
+
+  session             Session        @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  fromAgent           SessionAgent?  @relation("MessageFrom", fields: [fromSessionAgentId], references: [id])
+  toAgent             SessionAgent?  @relation("MessageTo", fields: [toSessionAgentId], references: [id])
+
+  @@index([sessionId, toSessionAgentId, consumedAt, createdAt])
+  @@index([sessionId, correlationId])
+  @@map("bus_messages")
+}
+
+model AuditLog {
+  id          String   @id @default(uuid()) @db.Uuid
+  actorId     String?  @db.Uuid
+  action      String
+  resource    String?
+  detailsJson Json?
+  createdAt   DateTime @default(now())
+
+  actor       User?    @relation(fields: [actorId], references: [id])
+
+  @@index([action, createdAt])
+  @@map("audit_logs")
+}

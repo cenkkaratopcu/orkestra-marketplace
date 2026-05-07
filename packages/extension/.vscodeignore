@@ -1,0 +1,14 @@
+.vscode/**
+src/**
+webview/src/**
+webview/*.html
+webview/vite.config.ts
+webview/tsconfig*.json
+tsconfig*.json
+**/*.tsbuildinfo
+scripts/**
+node_modules
+**/*.vsix
+**/*.map
+eslint.config.*
+.prettier*

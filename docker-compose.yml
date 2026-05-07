@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: orkestra-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: orkestra
+      POSTGRES_PASSWORD: orkestra_dev
+      POSTGRES_DB: orkestra
+    ports:
+      - '5433:5432'
+    volumes:
+      - orkestra-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U orkestra -d orkestra']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  orkestra-pgdata:
